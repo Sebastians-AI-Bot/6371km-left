@@ -3,7 +3,7 @@
    Topsoil, clay and sand are themselves, gravel is pebbles in sand, and
    every rock unit below is stone. The groundwater pocket is wet sand
    under its own water table; gas is air, oil is oil, brine is water and
-   magma stays stone. W × H at x0, y0 is the window the painter starts
+   magma is magma. W × H at x0, y0 is the window the painter starts
    with. */
 function makeColumnWorld(column, pockets) {
   "use strict";
@@ -33,7 +33,7 @@ function makeColumnWorld(column, pockets) {
       y0: Math.round(p.d0 * 100), y1: Math.round(p.d1 * 100)
     };
     if (p.name === "water") water = hole;
-    if (p.name !== "magma") holes.push(hole);
+    holes.push(hole);
   }
 
   function unitAt(y) {
@@ -59,6 +59,7 @@ function makeColumnWorld(column, pockets) {
       if (h.name === "water") { o.mat = M.SAND; o.flag = M.LOOSE | M.WET; }
       else if (h.name === "gas") o.mat = M.AIR;
       else if (h.name === "oil") o.mat = M.OIL;
+      else if (h.name === "magma") o.mat = M.MAGMA;
       else o.mat = M.WATER;
       return;
     }

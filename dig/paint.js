@@ -24,10 +24,10 @@ function makeDigPaint(S, colors, view) {
      x1, y1 at chunk * 4. */
   var dirtyBox = new Int8Array(CW * CH * 4);
   var AIR = S.AIR, SAND = S.SAND, TOPSOIL = S.TOPSOIL, CLAY = S.CLAY, GRAVEL = S.GRAVEL;
-  var STONE = S.STONE, WATER = S.WATER, OIL = S.OIL;
+  var STONE = S.STONE, WATER = S.WATER, OIL = S.OIL, MAGMA = S.MAGMA;
   var LOOSE = S.LOOSE, WET = S.WET, CRACK = S.CRACK;
 
-  var C, P_INK, P_MID, P_FAINT, P_WATER, P_WET, P_PAPER, P_OIL, WATER_RGB;
+  var C, P_INK, P_MID, P_FAINT, P_WATER, P_WET, P_PAPER, P_OIL, P_MAGMA, WATER_RGB;
 
   function pack(r, g, b, a) {
     return ((a << 24) | (Math.min(255, b) << 16) | (Math.min(255, g) << 8) | Math.min(255, r)) >>> 0;
@@ -45,7 +45,7 @@ function makeDigPaint(S, colors, view) {
     C = c;
     P_INK = packHex(c.ink); P_MID = packHex(c.mid); P_FAINT = packHex(c.faint);
     P_WATER = packHex(c.waterInk); P_WET = packHex(c.wet);
-    P_PAPER = packHex(c.paper); P_OIL = packHex(c.oil);
+    P_PAPER = packHex(c.paper); P_OIL = packHex(c.oil); P_MAGMA = packHex(c.magma);
     WATER_RGB = rgb(c.water);
     catchUp();
     for (var c = 0; c < CW * CH; c++) need(c, 0, 0, CS - 1, CS - 1);
@@ -122,11 +122,11 @@ function makeDigPaint(S, colors, view) {
   }
 
   function open(m) {
-    return m === AIR || m === WATER || m === OIL;
+    return m === AIR || m >= WATER;
   }
 
   function isFluid(m) {
-    return m === WATER || m === OIL;
+    return m >= WATER;
   }
 
   function exposed(i, x, y) {
@@ -162,6 +162,7 @@ function makeDigPaint(S, colors, view) {
     var m = mat[i];
     if (m === AIR || m === OIL) return 0;
     if (m === WATER) return waterColor(i);
+    if (m === MAGMA) return P_MAGMA;
     if (exposed(i, x, y)) return P_INK;
     if ((x > 0 && differs(i, i - 1)) || (y > 0 && differs(i, i - W))) return P_INK;
     return hatch(m, i, x, y);
@@ -174,6 +175,7 @@ function makeDigPaint(S, colors, view) {
     if (m === AIR) return P_PAPER;
     if (m === WATER) return waterColor(i);
     if (m === OIL) return P_OIL;
+    if (m === MAGMA) return P_MAGMA;
     return P_FAINT;
   }
 
@@ -187,7 +189,7 @@ function makeDigPaint(S, colors, view) {
           fp[i] = lc;
           cp[i] = (lc & 0xffffff) | (WATER_TWICE << 24);
         } else {
-          fp[i] = (flag[i] & WET) ? P_WET : 0;
+          fp[i] = mat[i] === MAGMA ? P_MAGMA : (flag[i] & WET) ? P_WET : 0;
           cp[i] = lc || fp[i];
         }
         op[i] = changed(i, x, y);
@@ -545,7 +547,7 @@ function makeDigPaint(S, colors, view) {
       for (var y = 0, i = sl << 10; y < CS; y++) {
         for (var x = 0, j = j0 + y * SP; x < CS; x++, i++, j++) {
           var m = sm[i], v = 0;
-          if (m !== sb[i]) { v = m === AIR ? P_PAPER : m === WATER ? waterTint(ss[i]) : m === OIL ? P_OIL : P_FAINT; any = true; }
+          if (m !== sb[i]) { v = m === AIR ? P_PAPER : m === WATER ? waterTint(ss[i]) : m === OIL ? P_OIL : m === MAGMA ? P_MAGMA : P_FAINT; any = true; }
           px[j] = v;
         }
       }

@@ -93,6 +93,9 @@
 
   var POCKETS = [
     { name: "water", hatch: "groundwater", d0: 1.65, d1: 2.25, x0: -0.35, x1: 2.15 },
+    /* Shallow test pockets under the groundwater, apart across the face. */
+    { name: "oil", hatch: "oil", d0: 2.35, d1: 2.85, x0: -0.3, x1: 0.5 },
+    { name: "magma", hatch: "magma", d0: 2.35, d1: 2.85, x0: 0.8, x1: 1.5 },
     { name: "gas", hatch: "gas", d0: 32, d1: 52, x0: -320, x1: 280 },
     { name: "oil", hatch: "oil", d0: 120, d1: 190, x0: -480, x1: 520 },
     { name: "brine", hatch: "brine", d0: 7000, d1: 11000, x0: -4000, x1: 4000 },
@@ -172,7 +175,8 @@
       paper: PAPER, ink: INK, mid: MID, faint: FAINT,
       waterInk: "#46698f", water: "#7498b8",
       wet: dark ? "#25323f" : "#d5e1ea",
-      oil: dark ? invertHex("#28241f") : "#28241f"
+      oil: dark ? invertHex("#28241f") : "#28241f",
+      magma: "#c4532d"
     };
   }
 

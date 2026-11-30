@@ -10,7 +10,7 @@
 
   var paint = makeDigPaint(S, {
     paper: PAPER, ink: INK, mid: MID, faint: FAINT,
-    waterInk: WATER_INK, wet: WET_FILL, oil: "#28241f", water: "#7498b8"
+    waterInk: WATER_INK, wet: WET_FILL, oil: "#28241f", water: "#7498b8", magma: "#c4532d"
   });
 
   var canvas = document.getElementById("sheet");

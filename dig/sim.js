@@ -17,12 +17,13 @@
 function makeDig(world) {
   "use strict";
 
-  var AIR = 0, SAND = 1, TOPSOIL = 2, CLAY = 3, GRAVEL = 4, STONE = 5, WATER = 6, OIL = 7;
-  var NAMES = ["air", "sand", "topsoil", "clay", "gravel", "stone", "water", "oil"];
+  /* Materials from WATER up are fluids. */
+  var AIR = 0, SAND = 1, TOPSOIL = 2, CLAY = 3, GRAVEL = 4, STONE = 5, WATER = 6, OIL = 7, MAGMA = 8;
+  var NAMES = ["air", "sand", "topsoil", "clay", "gravel", "stone", "water", "oil", "magma"];
   /* Hits a cell in place takes before it gives. Loose cells take one. */
-  var HITS = [0, 1, 1, 3, 1, 6, 1, 1];
+  var HITS = [0, 1, 1, 3, 1, 6, 1, 1, 1];
   /* How far, in cells, cohesive ground can reach out from its support. */
-  var REACH = [0, 0, 4, 14, 0, 200, 0, 0];
+  var REACH = [0, 0, 4, 14, 0, 200, 0, 0, 0];
 
   /* FIXED is the wall past world.bounds: it never moves or gives. */
   var LOOSE = 1, WET = 2, CRACK = 4, FIXED = 8;
@@ -196,7 +197,7 @@ function makeDig(world) {
   function toward(i, d) { return d === 0 ? east(i) : d === 1 ? west(i) : d === 2 ? north(i) : south(i); }
 
   function isFluid(m) {
-    return m === WATER || m === OIL;
+    return m >= WATER;
   }
 
   function cohesive(i) {
@@ -371,7 +372,7 @@ function makeDig(world) {
   }
 
   function freeFor(m) {
-    return m === AIR || m === WATER || m === OIL;
+    return m === AIR || m >= WATER;
   }
 
   /* Free fall clears up to FALL cells a substep, so a pouring face is not
@@ -406,7 +407,8 @@ function makeDig(world) {
   function pace(p) { return Math.min(1, p * scale); }
 
   function paceOf(m) {
-    return m === SAND ? SAND_PACE : m === TOPSOIL ? TOPSOIL_PACE : REST_PACE;
+    return m === SAND ? SAND_PACE : m === TOPSOIL ? TOPSOIL_PACE
+      : m === OIL ? 0.4 * REST_PACE : m === MAGMA ? 0.15 * REST_PACE : REST_PACE;
   }
 
   function waits(m) {
@@ -535,12 +537,13 @@ function makeDig(world) {
 
   function fluid(i, m) {
     nLiquid++;
-    var slow = m === OIL, p = (slow ? 0.4 : 1) * REST_PACE;
+    var slow = m !== WATER, p = paceOf(m);
     var wait = Math.random() > pace(p);
     var j = south(i), d, k, c;
     if (j >= 0) {
       var t = mat[j];
-      if (t === AIR || (m === WATER && t === OIL)) {
+      /* Heavier fluids sink through lighter ones: magma, water, oil. */
+      if (t === AIR || (m === WATER && t === OIL) || (m === MAGMA && (t === WATER || t === OIL))) {
         if (wait) { wake(i); return; }
         var to = j;
         if (t === AIR) moveCell(i, to = fallTo(j));
@@ -622,7 +625,7 @@ function makeDig(world) {
   /* Moves the cell on i if it moves; returns where it went, if it did. */
   function move(i) {
     var m = mat[i];
-    if (m === WATER || m === OIL) return fluid(i, m);
+    if (m >= WATER) return fluid(i, m);
     if (flag[i] & LOOSE) return grain(i);
   }
 
@@ -632,14 +635,14 @@ function makeDig(world) {
     if (m === AIR || body[i]) return;
     var j = move(i);
     if (!(j >= 0)) return;
-    if (m === WATER || m === OIL) nLiquidMoved++; else nGrainMoved++;
+    if (m >= WATER) nLiquidMoved++; else nGrainMoved++;
     if (scale === 1) return;
-    var left = (m === OIL ? 0.4 * REST_PACE : m === WATER ? REST_PACE : paceOf(m)) * scale - 1;
+    var left = paceOf(m) * scale - 1;
     while (left > 0 && j >= 0 && (left >= 1 || Math.random() < left)) {
       left -= 1;
       j = move(j);
       if (j >= 0) {
-        if (m === WATER || m === OIL) nLiquidMoved++; else nGrainMoved++;
+        if (m >= WATER) nLiquidMoved++; else nGrainMoved++;
       }
     }
   }
@@ -1248,7 +1251,7 @@ function makeDig(world) {
   }
 
   /* Chance that cohesive ground beside a cut crumbles loose, by material. */
-  var RIM = [0, 0, 0.45, 0.12, 0, 0.1, 0, 0];
+  var RIM = [0, 0, 0.45, 0.12, 0, 0.1, 0, 0, 0];
 
   function crumble(cells, share) {
     for (var k = 0; k < cells.length; k++) {
@@ -1566,7 +1569,7 @@ function makeDig(world) {
   grow();
 
   return {
-    AIR: AIR, SAND: SAND, TOPSOIL: TOPSOIL, CLAY: CLAY, GRAVEL: GRAVEL, STONE: STONE, WATER: WATER, OIL: OIL,
+    AIR: AIR, SAND: SAND, TOPSOIL: TOPSOIL, CLAY: CLAY, GRAVEL: GRAVEL, STONE: STONE, WATER: WATER, OIL: OIL, MAGMA: MAGMA,
     LOOSE: LOOSE, WET: WET, CRACK: CRACK, FIXED: FIXED,
     NAMES: NAMES, HITS: HITS, CS: CS,
     TOOLS: TOOLS, TOOL_NAMES: Object.keys(TOOLS),
@@ -1650,5 +1653,5 @@ makeDig.pebble = function (wx, wy, spacing) {
 };
 
 makeDig.AIR = 0; makeDig.SAND = 1; makeDig.TOPSOIL = 2; makeDig.CLAY = 3;
-makeDig.GRAVEL = 4; makeDig.STONE = 5; makeDig.WATER = 6; makeDig.OIL = 7;
+makeDig.GRAVEL = 4; makeDig.STONE = 5; makeDig.WATER = 6; makeDig.OIL = 7; makeDig.MAGMA = 8;
 makeDig.LOOSE = 1; makeDig.WET = 2;
