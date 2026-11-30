@@ -2505,8 +2505,8 @@
   }
 
   /* The strip is a ruler, linear in depth, from the surface at the top
-     line to the centre at the bottom line. Its long dark band is the depth
-     on screen, never shorter than one line. Lines near the pointer swell
+     line to the centre at the bottom line. Its long dark band shows the
+     zoom and where on the ruler the screen is. Lines near the pointer swell
      as on a dock. Band and swell ease toward where they should be. */
   var STRIP_REST = 7;
   var STRIP_BAND = 9;
@@ -2551,16 +2551,18 @@
     return clamp((u + 0.5) / g.n, 0, 1) * R;
   }
 
+  /* The band's length is the zoom, linear in the log of the width: one
+     line at the closest stop, every line at the farthest. It sits on the
+     depth in the middle of the screen, kept inside the strip. */
   function stripBand(g, v) {
     var fv = faceView(v);
-    var a = stripU(g, clamp(fv.top, 0, R));
-    var b = stripU(g, clamp(fv.top + fv.worldH, 0, R));
-    if (b - a < 1) {
-      var c = clamp((a + b) / 2, 0, g.n - 1);
-      a = c - 0.5;
-      b = c + 0.5;
-    }
-    return { a: a, b: b };
+    var near = Math.log10(closeWidth());
+    var far = Math.log10(farWidth(v.box.w / Math.max(1, v.box.h)));
+    var t = clamp((Math.log10(v.worldW) - near) / Math.max(1e-9, far - near), 0, 1);
+    var len = 1 + t * (g.n - 1);
+    var c = stripU(g, clamp(fv.top + fv.worldH / 2, 0, R));
+    var a = clamp(c - len / 2, -0.5, g.n - 0.5 - len);
+    return { a: a, b: a + len };
   }
 
   function bell(x) {
