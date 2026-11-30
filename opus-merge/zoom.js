@@ -2120,7 +2120,9 @@
       ["zoom", zoom],
       ["scroll", formatTickDepth(v.top + v.worldH / 2)],
       ["fps", fpsLabel],
-      ["awake", digStats.active + " of " + digStats.chunks + " chunks, " + digStats.coarse + " coarse"],
+      /* On two lines, so it is never the widest row and the box keeps its width. */
+      ["awake", digStats.active + " of " + digStats.chunks],
+      ["", "chunks, " + digStats.coarse + " coarse"],
       ["clumps", digStats.awake + " moving"]
     ].concat(costRows());
   }
