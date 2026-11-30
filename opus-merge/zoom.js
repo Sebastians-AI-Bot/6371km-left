@@ -2110,6 +2110,7 @@
     var zoom = trimNum(logW.toFixed(3));
     if (lock) zoom += "  " + lock;
     return [
+      ["build", window.BUILD || "not stamped"],
       ["screen", cssW + " \u00d7 " + cssH + " px"],
       ["dpi", String(Math.round(browserDpi()))],
       ["glass", trimNum(glass.toFixed(3)) + " m"],
