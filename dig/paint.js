@@ -48,7 +48,10 @@ function makeDigPaint(S, colors, view) {
     P_PAPER = packHex(c.paper); P_OIL = packHex(c.oil); P_MAGMA = packHex(c.magma);
     WATER_RGB = rgb(c.water);
     catchUp();
-    for (var c = 0; c < CW * CH; c++) need(c, 0, 0, CS - 1, CS - 1);
+    for (var c = 0; c < CW * CH; c++) {
+      need(c, 0, 0, CS - 1, CS - 1);
+      if (oilKind && oilKind[c] === SHAPE) oilDue[c] = 1;
+    }
     sheets.forEach(function (sh) {
       for (var k = 0; k < SHEET * SHEET; k++) if (sh.has[k]) stale(sh.sx * SHEET + k % SHEET, sh.sy * SHEET + ((k / SHEET) | 0));
     });
@@ -193,8 +196,8 @@ function makeDigPaint(S, colors, view) {
           cp[i] = lc || fp[i];
         }
         op[i] = changed(i, x, y);
-        var s = mat[i] === OIL ? 1 : 0;
-        if (s !== oilSeen[i]) { oilSeen[i] = s; oilDirty = true; }
+        var oc = oilClass(mat[i]);
+        if (oc !== oilSeen[i]) { oilChanged(x, y, oilSeen[i], oc); oilSeen[i] = oc; }
       }
     }
   }
@@ -305,11 +308,47 @@ function makeDigPaint(S, colors, view) {
   /* Oil is drawn as one smooth shape: the cells are blurred into a field
      and its 0.5 contour traced with marching squares. Walls count as half
      oil so the shape meets them flush, and the fill is clipped to air and
-     oil cells so it never covers the ground or the water. */
-  var WALL = 0.45, LEVEL = 0.5;
+     oil cells so it never covers the ground or the water.
+     The shape is drawn a window chunk at a time onto tiles, small canvases
+     of oilK pixels a cell with a cell of margin, so neighbouring tiles
+     overlap and leave no seam. A tile is drawn again only when the cells
+     near it change, the visible ones within OIL_BUDGET milliseconds a
+     frame; chunks that are all oil are plain rects. */
+  var WALL = 0.45, LEVEL = 0.5, OIL_BUDGET = 3;
+  /* Tile margin, and the field's: the contour at a cell depends on cells
+     up to three away. */
+  var TM = 1, FM = TM + 3, FN = CS + 2 * FM;
+  var NONE = 0, FULL = 1, SHAPE = 2;
+  /* What each cell is to the oil: 1 oil, 2 air, 3 other fluid, 0 wall. */
   var oilSeen = new Uint8Array(W * H);
-  var oilDirty = true, oilPath = null, oilClip = null;
+  var oilKind = new Uint8Array(CW * CH), oilDue = new Uint8Array(CW * CH);
+  var oilTiles = new Array(CW * CH).fill(null), oilPool = [];
+  var oilK = 4, oilTurn = 0;
+  var oilF = new Float32Array(FN * FN), oilT = new Float32Array(FN * FN);
   var SQ_X = [0, 1, 1, 0], SQ_Y = [0, 0, 1, 1];
+
+  function oilClass(m) {
+    return m === OIL ? 1 : m === AIR ? 2 : m >= WATER ? 3 : 0;
+  }
+
+  /* Cell (x, y) became `now` to the oil from `was`: the tiles it reaches
+     are drawn again if they hold oil or the cell is oil. */
+  function oilChanged(x, y, was, now) {
+    var cx0 = Math.max(0, ((x - FM) / CS) | 0), cx1 = Math.min(CW - 1, ((x + FM) / CS) | 0);
+    var cy0 = Math.max(0, ((y - FM) / CS) | 0), cy1 = Math.min(CH - 1, ((y + FM) / CS) | 0);
+    var oil = was === 1 || now === 1;
+    for (var cy = cy0; cy <= cy1; cy++) {
+      for (var cx = cx0; cx <= cx1; cx++) {
+        var c = cy * CW + cx;
+        if (oil || oilKind[c]) oilDue[c] = 1;
+      }
+    }
+  }
+
+  function dropTile(c) {
+    if (oilTiles[c]) oilPool.push(oilTiles[c]);
+    oilTiles[c] = null;
+  }
 
   function blur3(a, b, w, h) {
     var x, y, k;
@@ -327,83 +366,119 @@ function makeDigPaint(S, colors, view) {
     }
   }
 
-  function buildOil() {
-    oilDirty = false;
-    oilPath = null;
-    var x0 = W, y0 = H, x1 = -1, y1 = -1, x, y, k;
-    for (y = 0; y < H; y++) {
-      var row = oilSeen.subarray(y * W, y * W + W);
-      var a = row.indexOf(1);
-      if (a < 0) continue;
-      x0 = Math.min(x0, a);
-      x1 = Math.max(x1, row.lastIndexOf(1));
-      if (y0 === H) y0 = y;
-      y1 = y;
-    }
-    if (x1 < 0) return;
-    x0 = Math.max(0, x0 - 3); y0 = Math.max(0, y0 - 3);
-    x1 = Math.min(W - 1, x1 + 3); y1 = Math.min(H - 1, y1 + 3);
-    var w = x1 - x0 + 1, h = y1 - y0 + 1;
-    var f = new Float32Array(w * h), tmp = new Float32Array(w * h);
-    oilClip = new Path2D();
-    for (y = 0; y < h; y++) {
-      var run = -1;
-      for (x = 0; x <= w; x++) {
-        var m = x < w ? mat[(y0 + y) * W + x0 + x] : STONE;
-        var openCell = open(m);
-        if (x < w) f[y * w + x] = m === OIL ? 1 : openCell ? 0 : WALL;
-        var bare = m === AIR || m === OIL;
-        if (bare && run < 0) run = x;
-        else if (!bare && run >= 0) { oilClip.rect(x0 + run, y0 + y, x - run, 1); run = -1; }
+  function buildTile(c) {
+    oilDue[c] = 0;
+    var lx = c % CW, ly = (c / CW) | 0, gx = lx * CS - FM, gy = ly * CS - FM;
+    var f = oilF, x, y, k, m, any = false, full = true;
+    for (y = 0; y < FN; y++) {
+      for (x = 0; x < FN; x++) {
+        var wx = gx + x, wy = gy + y;
+        m = wx < 0 || wy < 0 || wx >= W || wy >= H ? STONE : mat[wy * W + wx];
+        f[y * FN + x] = m === OIL ? 1 : open(m) ? 0 : WALL;
+        if (m === OIL) any = true;
+        else if (x >= FM - TM && x < FM + CS + TM && y >= FM - TM && y < FM + CS + TM) full = false;
       }
     }
-    blur3(f, tmp, w, h);
-    blur3(f, tmp, w, h);
-    for (y = 0; y < h; y++) {
-      for (x = 0; x < w; x++) {
-        if (oilSeen[(y0 + y) * W + x0 + x]) f[y * w + x] = Math.max(f[y * w + x], 0.6);
+    if (!any || full) {
+      oilKind[c] = any ? FULL : NONE;
+      dropTile(c);
+      return;
+    }
+    oilKind[c] = SHAPE;
+    var t = oilTiles[c] || (oilTiles[c] = oilPool.pop() || { cv: document.createElement("canvas"), k: 0 });
+    var side = (CS + 2 * TM) * oilK;
+    if (t.k !== oilK) { t.cv.width = t.cv.height = side; t.k = oilK; }
+    var g = t.cv.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, side, side);
+    g.setTransform(oilK, 0, 0, oilK, 0, 0);
+    var clip = new Path2D(), d = FM - TM, n = CS + 2 * TM;
+    for (y = 0; y < n; y++) {
+      var run = -1;
+      for (x = 0; x <= n; x++) {
+        var cl = x < n ? oilClass(oilCell(gx + d + x, gy + d + y)) : 0;
+        var bare = cl === 1 || cl === 2;
+        if (bare && run < 0) run = x;
+        else if (!bare && run >= 0) { clip.rect(run, y, x - run, 1); run = -1; }
+      }
+    }
+    blur3(f, oilT, FN, FN);
+    blur3(f, oilT, FN, FN);
+    for (y = 0; y < FN; y++) {
+      for (x = 0; x < FN; x++) {
+        if (oilCell(gx + x, gy + y) === OIL && f[y * FN + x] < 0.6) f[y * FN + x] = 0.6;
       }
     }
     var p = new Path2D(), v = [0, 0, 0, 0];
-    for (y = 0; y < h - 1; y++) {
-      var full = -1;
-      for (x = 0; x < w - 1; x++) {
-        var n = 0;
+    for (y = d - 1; y < d + n; y++) {
+      var run2 = -1;
+      for (x = d - 1; x < d + n; x++) {
+        var inside = 0;
         for (k = 0; k < 4; k++) {
-          v[k] = f[(y + SQ_Y[k]) * w + x + SQ_X[k]];
-          if (v[k] >= LEVEL) n++;
+          v[k] = f[(y + SQ_Y[k]) * FN + x + SQ_X[k]];
+          if (v[k] >= LEVEL) inside++;
         }
-        if (n === 4) { if (full < 0) full = x; continue; }
-        if (full >= 0) { p.rect(x0 + full + 0.5, y0 + y + 0.5, x - full, 1); full = -1; }
-        if (!n) continue;
+        if (inside === 4) { if (run2 < 0) run2 = x; continue; }
+        if (run2 >= 0) { p.rect(run2 - d + 0.5, y - d + 0.5, x - run2, 1); run2 = -1; }
+        if (!inside) continue;
         var first = true;
         for (k = 0; k < 4; k++) {
           var b = (k + 1) & 3, inA = v[k] >= LEVEL;
-          var px = x0 + x + 0.5 + SQ_X[k], py = y0 + y + 0.5 + SQ_Y[k];
+          var px = x - d + 0.5 + SQ_X[k], py = y - d + 0.5 + SQ_Y[k];
           if (inA) {
             if (first) { p.moveTo(px, py); first = false; } else p.lineTo(px, py);
           }
           if (inA !== (v[b] >= LEVEL)) {
-            var t = (LEVEL - v[k]) / (v[b] - v[k]);
-            var qx = px + t * (SQ_X[b] - SQ_X[k]), qy = py + t * (SQ_Y[b] - SQ_Y[k]);
+            var q = (LEVEL - v[k]) / (v[b] - v[k]);
+            var qx = px + q * (SQ_X[b] - SQ_X[k]), qy = py + q * (SQ_Y[b] - SQ_Y[k]);
             if (first) { p.moveTo(qx, qy); first = false; } else p.lineTo(qx, qy);
           }
         }
         p.closePath();
       }
-      if (full >= 0) p.rect(x0 + full + 0.5, y0 + y + 0.5, w - 1 - full, 1);
+      if (run2 >= 0) p.rect(run2 - d + 0.5, y - d + 0.5, d + n - run2, 1);
     }
-    oilPath = p;
+    g.save();
+    g.clip(clip);
+    g.fillStyle = C.oil;
+    g.fill(p);
+    g.restore();
   }
 
-  function drawOil(ctx) {
-    if (oilDirty) buildOil();
-    if (!oilPath) return;
-    ctx.save();
-    ctx.clip(oilClip);
-    ctx.fillStyle = C.oil;
-    ctx.fill(oilPath);
-    ctx.restore();
+  function oilCell(x, y) {
+    return x < 0 || y < 0 || x >= W || y >= H ? STONE : mat[y * W + x];
+  }
+
+  function drawOil(ctx, v) {
+    var scale = Math.min(v.sx, v.sy), k = 2;
+    while (k < 8 && k < scale) k *= 2;
+    if (k !== oilK) {
+      oilK = k;
+      for (var c = 0; c < CW * CH; c++) if (oilKind[c] === SHAPE) oilDue[c] = 1;
+    }
+    var cx0 = Math.max(0, Math.floor((v.x0 - TM) / CS)), cx1 = Math.min(CW - 1, Math.floor((v.x1 + TM) / CS));
+    var cy0 = Math.max(0, Math.floor((v.y0 - TM) / CS)), cy1 = Math.min(CH - 1, Math.floor((v.y1 + TM) / CS));
+    var due = [], cx, cy;
+    for (cy = cy0; cy <= cy1; cy++) for (cx = cx0; cx <= cx1; cx++) if (oilDue[cy * CW + cx]) due.push(cy * CW + cx);
+    var t0 = performance.now();
+    for (var n = 0; n < due.length; n++) {
+      if (n && performance.now() - t0 > OIL_BUDGET) break;
+      buildTile(due[(oilTurn + n) % due.length]);
+    }
+    oilTurn += n;
+    var rects = new Path2D(), anyFull = false;
+    ctx.imageSmoothingEnabled = true;
+    for (cy = cy0; cy <= cy1; cy++) {
+      for (cx = cx0; cx <= cx1; cx++) {
+        var kind = oilKind[cy * CW + cx];
+        if (kind === FULL) { rects.rect(cx * CS, cy * CS, CS, CS); anyFull = true; }
+        else if (kind === SHAPE) ctx.drawImage(oilTiles[cy * CW + cx].cv, cx * CS - TM, cy * CS - TM, CS + 2 * TM, CS + 2 * TM);
+      }
+    }
+    if (anyFull) {
+      ctx.fillStyle = C.oil;
+      ctx.fill(rects);
+    }
   }
 
   /* Cells under the canvas, and device pixels per cell across and down. */
@@ -498,11 +573,11 @@ function makeDigPaint(S, colors, view) {
     var v = viewOf(ctx);
     if (Math.min(v.sx, v.sy) >= (vectorAt || 4) * dpr) {
       blit(ctx, fills, v);
-      drawOil(ctx);
+      drawOil(ctx, v);
       strokeLines(ctx, v, dpr);
     } else {
       blit(ctx, cells, v);
-      drawOil(ctx);
+      drawOil(ctx, v);
     }
   }
 
@@ -641,13 +716,34 @@ function makeDigPaint(S, colors, view) {
       due(l, 0, 0, W, H);
       l.over = true;
     });
+    var tiles = new Array(CW * CH).fill(null);
+    for (cy = 0; cy < CH; cy++) {
+      for (cx = 0; cx < CW; cx++) {
+        var tx = cx - scx, ty = cy - scy, t = oilTiles[cy * CW + cx];
+        if (!t) continue;
+        if (tx >= 0 && ty >= 0 && tx < CW && ty < CH) tiles[ty * CW + tx] = t;
+        else oilPool.push(t);
+      }
+    }
+    oilTiles = tiles;
+    shiftPx(oilKind, CW, CH, scx, scy);
+    shiftPx(oilDue, CW, CH, scx, scy);
     for (cy = 0; cy < CH; cy++) {
       for (cx = 0; cx < CW; cx++) {
         var px = cx + scx, py = cy + scy;
-        if (px < 0 || py < 0 || px >= CW || py >= CH) pull(cx, cy);
+        if (px >= 0 && py >= 0 && px < CW && py < CH) continue;
+        /* Entering chunks start blank to the oil, as do the tiles beside
+           them, which reach into them. */
+        var j = cy * CS * W + cx * CS, w = Math.min(CS, W - cx * CS), h = Math.min(CS, H - cy * CS);
+        for (var r = 0; r < h; r++, j += W) oilSeen.fill(0, j, j + w);
+        oilKind[cy * CW + cx] = NONE;
+        oilTiles[cy * CW + cx] = null;
+        for (var ny = Math.max(0, cy - 1); ny <= Math.min(CH - 1, cy + 1); ny++) {
+          for (var nx = Math.max(0, cx - 1); nx <= Math.min(CW - 1, cx + 1); nx++) oilDue[ny * CW + nx] = 1;
+        }
+        pull(cx, cy);
       }
     }
-    oilDirty = true;
     S.pin(ccx, ccy, ccx + CW - 1, ccy + CH - 1);
   }
 
