@@ -1,0 +1,3 @@
+# The cut-globe page lives at /opus-merge/ so its script tags
+# (../dig/sim.js, ../dig/paint.js) keep resolving.
+/ /opus-merge/ 302
