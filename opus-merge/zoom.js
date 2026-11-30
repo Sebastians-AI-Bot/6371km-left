@@ -175,7 +175,7 @@
       paper: PAPER, ink: INK, mid: MID, faint: FAINT,
       waterInk: "#46698f", water: "#7498b8",
       wet: dark ? "#25323f" : "#d5e1ea",
-      oil: dark ? invertHex("#28241f") : "#28241f",
+      oil: dark ? "#000000" : "#28241f",
       magma: "#c4532d"
     };
   }
